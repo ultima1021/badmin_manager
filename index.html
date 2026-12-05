@@ -123,6 +123,17 @@ button:active{transform:scale(.97);}
 .wrate{font-size:10px;font-weight:600;padding:2px 5px;border-radius:3px;}
 .wrate.hi{background:#E8F7EF;color:#0A5C46;}.wrate.lo{background:var(--rl);color:var(--r);}.wrate.ne{background:var(--sf);color:var(--is);}
 .errbx{background:#fff0f0;border:1.5px solid #C0272D;border-radius:8px;padding:12px;margin:8px 0;font-size:11px;color:#C0272D;}
+textarea{font-family:inherit;font-size:13px;border-radius:var(--ras);border:1.5px solid var(--bd);background:var(--cd);color:var(--ink);padding:8px 10px;outline:none;width:100%;resize:vertical;}
+textarea:focus{border-color:var(--gm);box-shadow:0 0 0 3px rgba(15,122,90,.1);}
+.pentry{flex-wrap:wrap;}
+.ptags{flex-basis:100%;display:flex;gap:4px;flex-wrap:wrap;padding-left:26px;margin-top:1px;}
+.gdg{font-size:9px;font-weight:700;padding:1px 6px;border-radius:99px;white-space:nowrap;}
+.gdg.now{background:#FEF0D0;color:#7A4A00;border:1px solid #D4A010;}
+.gdg.old{background:var(--sf);color:var(--is);border:1px solid var(--bd);}
+.gdg.rot{background:var(--rl);color:var(--r);border:1px solid #E8B8B8;}
+.mark{font-size:9px;font-weight:700;padding:3px 6px;border-radius:5px;margin-top:6px;text-align:center;}
+.mark.rep{background:var(--rl);color:var(--r);border:1px solid #E8B8B8;}
+.mark.new{background:var(--gl);color:var(--g);}
 </style>
 <div id="root" style="padding:12px;max-width:520px;margin:0 auto;min-height:100vh;"></div>
 <script>
@@ -139,15 +150,10 @@ function uid(){_nextId++;return String(_nextId);}
 
 function mkP(name,level,gender){
   return{id:uid(),name:name,level:level,gender:gender,
-    gamesPlayed:0,benchCount:0,ph:{},oppH:{},wins:0,losses:0,scoreDiff:0};
+    gamesPlayed:0,benchCount:0,ph:{},oppH:{},wins:0,losses:0,scoreDiff:0,gd:0};
 }
 
-var DEFS=[
-  mkP("Alex","A","M"),mkP("Brian","A","M"),mkP("Chris","A","M"),
-  mkP("Diana","A","F"),mkP("Elena","A","F"),mkP("Frank","B+","M"),
-  mkP("Grace","B+","M"),mkP("Henry","B+","M"),mkP("Irene","B+","M"),
-  mkP("Jenny","B-","F"),mkP("Karen","B-","F"),mkP("Leo","C","M")
-];
+var DEFS=[];
 
 function tierScore(p){return TIER[p.level]||2;}
 
@@ -187,7 +193,7 @@ function courtPenalty(t1,t2,useScores){
   var pc1=safeGet(ph0,t1[1]&&t1[1].id,0);
   var ph2=t2[0]&&t2[0].ph||{};
   var pc2=safeGet(ph2,t2[1]&&t2[1].id,0);
-  pen+=pc1*pc1*40+pc2*pc2*40;
+  pen+=pc1*pc1*100+pc2*pc2*100;
   for(var i=0;i<t1.length;i++){
     for(var j=0;j<t2.length;j++){
       var oh=t1[i]&&t1[i].oppH||{};
@@ -203,23 +209,82 @@ function courtPenalty(t1,t2,useScores){
       var partner=null;
       for(var k2=0;k2<team.length;k2++){if(team[k2]&&team[k2].id!==cP.id){partner=team[k2];break;}}
       if(partner&&partner.level!=="A"&&partner.level!=="B+")pen+=800;
+      if(partner&&partner.level!=="C")pen+=(partner.gd||0)*60;
     }
     if(team.length>=2&&team[0]&&team[1]&&team[0].gender===team[1].gender)pen+=6;
   }
   return pen;
 }
 
-function genMatch(players,numCourts,useScores){
+var ROT_W=60;
+
+// court (1-based) each player was on in the previous round; 0/undefined = rested or new
+function lastCourtMap(courts){
+  var m={};
+  if(!courts)return m;
+  for(var ci=0;ci<courts.length;ci++){
+    var c=courts[ci];
+    for(var i=0;i<c.t1.length;i++)m[c.t1[i].id]=ci+1;
+    for(var i=0;i<c.t2.length;i++)m[c.t2[i].id]=ci+1;
+  }
+  return m;
+}
+
+// penalty for players who were on a lower court last round (still playing) but are placed on a higher court now
+function rotPen(courts,lastCt){
+  var pen=0;
+  for(var ci=0;ci<courts.length;ci++){
+    var all=courts[ci].t1.concat(courts[ci].t2);
+    for(var i=0;i<all.length;i++){
+      var pv=lastCt[all[i].id]||0;
+      if(pv>ci+1)pen+=(pv-(ci+1))*ROT_W;
+    }
+  }
+  return pen;
+}
+
+// "1. frando 2. hansen" (multi-line or single line) -> ["Frando","Hansen"]
+function parseNameList(text){
+  var out=[];
+  var lines=String(text||"").split(/\r?\n/);
+  for(var i=0;i<lines.length;i++){
+    var line=lines[i].trim();
+    if(!line)continue;
+    var parts=line.split(/\s+\d{1,3}\s*[.)]\s*/);
+    for(var j=0;j<parts.length;j++){
+      var s=parts[j];
+      if(j===0)s=s.replace(/^\s*\d{1,3}\s*[.)\-:]\s*/,"").replace(/^\s*\d{1,3}\s+/,"");
+      s=s.replace(/^[\-\u2022*\u00b7]+\s*/,"").replace(/\s+/g," ").trim();
+      if(!s||/:$/.test(s))continue;
+      if(s.length>24)s=s.slice(0,24).trim();
+      if(s===s.toLowerCase())s=s.replace(/(^|[\s'\-])([a-z])/g,function(m,a,b){return a+b.toUpperCase();});
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+function genMatch(players,numCourts,useScores,lastCt){
   var np=numCourts*4;
   if(!players||players.length<np)return null;
+  lastCt=lastCt||{};
+  // priority: least games played first (unchanged)
   var sorted=players.slice().sort(function(a,b){
     return(playerPri(b,players)+Math.random()*0.01)-(playerPri(a,players)+Math.random()*0.01);
   });
   var playing=sorted.slice(0,np);
   var benched=sorted.slice(np);
   var best=null,bestPen=Infinity;
-  for(var iter=0;iter<600;iter++){
-    var sh=playing.slice().sort(function(){return Math.random()-0.5;});
+  for(var iter=0;iter<1500;iter++){
+    var sh;
+    if(iter%2===0){
+      sh=playing.slice().sort(function(){return Math.random()-0.5;});
+    }else{
+      // cluster players by last court so late finishers land together on lower courts
+      var key={};
+      for(var k=0;k<playing.length;k++)key[playing[k].id]=(lastCt[playing[k].id]||0)+Math.random()*3;
+      sh=playing.slice().sort(function(a,b){return key[a.id]-key[b.id];});
+    }
     var courts=[];
     var ok=true;
     for(var c=0;c<numCourts;c++){
@@ -235,10 +300,15 @@ function genMatch(players,numCourts,useScores){
         var cs=courtPenalty(combos[co].t1,combos[co].t2,useScores);
         if(cs<bestCS){bestCS=cs;bestCombo=combos[co];}
       }
-      courts.push({t1:bestCombo.t1,t2:bestCombo.t2,s1:"",s2:""});
+      var need=0;
+      for(var q=0;q<4;q++){var pv=lastCt[cp[q].id]||0;if(pv>need)need=pv;}
+      courts.push({t1:bestCombo.t1,t2:bestCombo.t2,s1:"",s2:"",need:need+Math.random()*0.01});
     }
     if(!ok)continue;
-    var totalPen=0;
+    // top-to-bottom: groups that have someone from a lower court go to lower courts
+    courts.sort(function(a,b){return a.need-b.need;});
+    courts=courts.map(function(x){return{t1:x.t1,t2:x.t2,s1:"",s2:""};});
+    var totalPen=rotPen(courts,lastCt);
     for(var ci=0;ci<courts.length;ci++)totalPen+=courtPenalty(courts[ci].t1,courts[ci].t2,useScores);
     if(totalPen<bestPen){bestPen=totalPen;best=courts;}
     if(bestPen===0)break;
@@ -289,9 +359,12 @@ function hydrateCur(cur,players){
 }
 
 function recomputeStats(players,allRounds){
+  var lvm={};
+  for(var i=0;i<players.length;i++)lvm[players[i].id]=players[i].level;
+  function L(x){return lvm[x.id]||x.level;}
   var ps=[];
   for(var i=0;i<players.length;i++){
-    ps.push(Object.assign({},players[i],{gamesPlayed:0,benchCount:0,ph:{},oppH:{},wins:0,losses:0,scoreDiff:0}));
+    ps.push(Object.assign({},players[i],{gamesPlayed:0,benchCount:0,ph:{},oppH:{},wins:0,losses:0,scoreDiff:0,gd:0}));
   }
   for(var ri=0;ri<allRounds.length;ri++){
     var r=allRounds[ri];
@@ -307,7 +380,7 @@ function recomputeStats(players,allRounds){
       for(var i=0;i<r.benched.length;i++){if(r.benched[i].id===p.id){benched=true;break;}}
       var nph=Object.assign({},p.ph);
       var noh=Object.assign({},p.oppH);
-      var nw=p.wins||0,nl=p.losses||0,nd=p.scoreDiff||0;
+      var nw=p.wins||0,nl=p.losses||0,nd=p.scoreDiff||0,ngd=p.gd||0;
       if(played){
         for(var ci=0;ci<r.courts.length;ci++){
           var c=r.courts[ci];
@@ -324,6 +397,11 @@ function recomputeStats(players,allRounds){
           for(var i=0;i<oppT.length;i++){
             noh[oppT[i].id]=(noh[oppT[i].id]||0)+1;
           }
+          if(L(p)!=="C"){
+            var gC=false;
+            for(var i=0;i<myT.length;i++){if(myT[i].id!==p.id&&L(myT[i])==="C")gC=true;}
+            if(gC)ngd++;
+          }
           var mySc=parseFloat(inT1?c.s1:c.s2);
           var opSc=parseFloat(inT1?c.s2:c.s1);
           if(!isNaN(mySc)&&!isNaN(opSc)){
@@ -332,7 +410,7 @@ function recomputeStats(players,allRounds){
           }
         }
       }
-      ps[pi]=Object.assign({},p,{ph:nph,oppH:noh,
+      ps[pi]=Object.assign({},p,{ph:nph,oppH:noh,gd:ngd,
         gamesPlayed:played?p.gamesPlayed+1:p.gamesPlayed,
         benchCount:benched?p.benchCount+1:p.benchCount,
         wins:nw,losses:nl,scoreDiff:nd});
@@ -373,7 +451,7 @@ function App(){
 
   var initPlayers=useState(function(){
     var list=saved&&saved.players?saved.players:DEFS;
-    return list.map(function(p){return Object.assign({wins:0,losses:0,scoreDiff:0,ph:{},oppH:{},gamesPlayed:0,benchCount:0},p);});
+    return list.map(function(p){return Object.assign({wins:0,losses:0,scoreDiff:0,gd:0,ph:{},oppH:{},gamesPlayed:0,benchCount:0},p);});
   });
   var players=initPlayers[0],setPlayers=initPlayers[1];
 
@@ -428,7 +506,21 @@ function App(){
   var histSelState=useState(null);
   var histSel=histSelState[0],setHistSel=histSelState[1];
 
+  var impTextState=useState("");
+  var importText=impTextState[0],setImportText=impTextState[1];
+  var impLevelState=useState("B+");
+  var impLevel=impLevelState[0],setImpLevel=impLevelState[1];
+  var impGenderState=useState("M");
+  var impGender=impGenderState[0],setImpGender=impGenderState[1];
+  var impReplState=useState(false);
+  var importReplace=impReplState[0],setImportReplace=impReplState[1];
+
   var rn=rounds.length+1;
+  var pmap={};
+  for(var pmi=0;pmi<players.length;pmi++)pmap[players[pmi].id]=players[pmi];
+  function lvOf(p){var q=pmap[p.id];return q?q.level:p.level;}
+  function pairCount(a,b){var q=pmap[a.id];return q&&q.ph?(q.ph[b.id]||0):0;}
+  var lcMap=lastCourtMap(rounds.length?rounds[rounds.length-1].courts:null);
   var maxC=Math.floor(players.length/4);
   var effC=Math.min(nc,maxC);
   var hasScoreData=false;
@@ -452,7 +544,7 @@ function App(){
 
   function doGen(){
     var numC=Math.min(effC,Math.floor(players.length/4));
-    var m=genMatch(players,numC,useScores);
+    var m=genMatch(players,numC,useScores,lcMap);
     if(m){setCur(m);setSc({});setCpMode(false);setSel(null);setTab("match");}
   }
 
@@ -515,7 +607,7 @@ function App(){
       for(var i=0;i<cur.benched.length;i++){if(cur.benched[i].id===p.id)benched=true;}
       var nph=Object.assign({},p.ph);
       var noh=Object.assign({},p.oppH);
-      var nw=p.wins||0,nl=p.losses||0,nd=p.scoreDiff||0;
+      var nw=p.wins||0,nl=p.losses||0,nd=p.scoreDiff||0,ngd=p.gd||0;
       if(played){
         for(var ci=0;ci<cur.courts.length;ci++){
           var c=cur.courts[ci];
@@ -530,6 +622,11 @@ function App(){
             if(myT[i].id!==p.id)nph[myT[i].id]=(nph[myT[i].id]||0)+1;
           }
           for(var i=0;i<oppT.length;i++){noh[oppT[i].id]=(noh[oppT[i].id]||0)+1;}
+          if(lvOf(p)!=="C"){
+            var gC=false;
+            for(var i=0;i<myT.length;i++){if(myT[i].id!==p.id&&lvOf(myT[i])==="C")gC=true;}
+            if(gC)ngd++;
+          }
           var scEntry=sc[ci]||{};
           var mySc=parseFloat(inT1?scEntry.s1:scEntry.s2);
           var opSc=parseFloat(inT1?scEntry.s2:scEntry.s1);
@@ -539,7 +636,7 @@ function App(){
           }
         }
       }
-      return Object.assign({},p,{ph:nph,oppH:noh,
+      return Object.assign({},p,{ph:nph,oppH:noh,gd:ngd,
         gamesPlayed:played?p.gamesPlayed+1:p.gamesPlayed,
         benchCount:benched?p.benchCount+1:p.benchCount,
         wins:nw,losses:nl,scoreDiff:nd});
@@ -555,10 +652,31 @@ function App(){
     setRounds(function(prev){return prev.concat([{n:rn,courts:roundCourts,benched:cur.benched}]);});
     setCpMode(false);setSel(null);
     var numC=Math.min(nc,Math.floor(newPlayers.length/4));
-    var next=genMatch(newPlayers,numC,useScores);
+    var next=genMatch(newPlayers,numC,useScores,lastCourtMap(cur.courts));
     if(next){setCur(next);setSc({});}else{setCur(null);setTab("setup");}
   }
 
+  function doImport(){
+    var names=parseNameList(importText);
+    if(!names.length){showToast("No names found in the list");return;}
+    var replacing=importReplace&&rounds.length===0;
+    var base=replacing?[]:players;
+    var seen={};
+    for(var i=0;i<base.length;i++)seen[base[i].name.trim().toLowerCase()]=true;
+    var added=[],dup=0,over=0;
+    for(var i=0;i<names.length;i++){
+      var k=names[i].toLowerCase();
+      if(seen[k]){dup++;continue;}
+      if(base.length+added.length>=32){over++;continue;}
+      seen[k]=true;
+      added.push(mkP(names[i],impLevel,impGender));
+    }
+    if(!added.length){showToast("Nothing new to import ("+dup+" already in list)");return;}
+    setPlayers(base.concat(added));
+    if(replacing){setCur(null);setSc({});setCpMode(false);setSel(null);}
+    setImportText("");
+    showToast("Imported "+added.length+(dup?" · "+dup+" duplicate skipped":"")+(over?" · "+over+" over 32 limit":""));
+  }
   function addPlayer(){
     if(!form.name.trim()||players.length>=32)return;
     setPlayers(function(prev){return prev.concat([mkP(form.name.trim(),form.level,form.gender)]);});
@@ -610,7 +728,7 @@ function App(){
     setRounds(newRounds);setPlayers(newPlayers);
     if(cur){
       var numC=Math.min(nc,Math.floor(newPlayers.length/4));
-      var next=genMatch(newPlayers,numC,useScores);
+      var next=genMatch(newPlayers,numC,useScores,lastCourtMap(newRounds.length?newRounds[newRounds.length-1].courts:null));
       if(next){setCur(next);setSc({});}
     }
     setEditIdx(null);setEditData(null);setHistSel(null);
@@ -813,6 +931,27 @@ function App(){
           disabled:!form.name.trim()||players.length>=32,onClick:addPlayer},"Add")
       )
     ));
+    var impNames=parseNameList(importText);
+    setupChildren.push(h("div",{key:"import-card",className:"card",style:{marginBottom:9}},
+      h("div",{style:{fontSize:11,fontWeight:600,color:"var(--im)",marginBottom:6}},"Import attendance list"),
+      h("textarea",{value:importText,rows:5,placeholder:"Paste list, e.g.\n1. frando\n2. hansen",
+        onChange:function(e){setImportText(e.target.value);}}),
+      h("div",{style:{fontSize:10,color:"var(--if)",margin:"5px 0 8px"}},
+        impNames.length>0?impNames.length+" name"+(impNames.length!==1?"s":"")+" detected: "+impNames.slice(0,4).join(", ")+(impNames.length>4?"…":""):"Numbered list (1. name 2. name …), one per line or all in one line"),
+      h("div",{style:{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}},
+        h("select",{value:impLevel,onChange:function(e){setImpLevel(e.target.value);}},
+          h("option",{value:"A"},"A"),h("option",{value:"B+"},"B+"),h("option",{value:"B-"},"B-"),h("option",{value:"C"},"C")),
+        h("select",{value:impGender,onChange:function(e){setImpGender(e.target.value);}},
+          h("option",{value:"M"},"Male"),h("option",{value:"F"},"Female")),
+        h("button",{style:{background:"var(--g)",color:"#fff",fontSize:12,fontWeight:600,padding:"8px 13px",borderRadius:"var(--ras)",marginLeft:"auto"},
+          disabled:impNames.length===0,onClick:doImport},"Import"+(impNames.length>0?" "+impNames.length:""))
+      ),
+      rounds.length===0&&h("div",{style:{display:"flex",alignItems:"center",gap:8,marginTop:9}},
+        h(Toggle,{checked:importReplace,onChange:function(){setImportReplace(function(v){return !v;});}}),
+        h("span",{style:{fontSize:11,color:"var(--im)"}},"Replace current player list")
+      ),
+      h("div",{style:{fontSize:10,color:"var(--if)",marginTop:6}},"Level & gender above apply to everyone imported — fix individuals with ✎ afterwards.")
+    ));
     var playerRows=players.map(function(p){
       if(eid===p.id){
         return h("div",{key:p.id,className:"prow"},
@@ -834,6 +973,7 @@ function App(){
         h(Lv,{level:p.level}),
         h("span",{className:"gd "+(p.gender==="M"?"M":"F")},p.gender),
         h("span",{className:"pstat"},p.gamesPlayed+"G "+p.benchCount+"B"),
+        (p.gd||0)>0&&h("span",{className:"gdg old"},"gendong ×"+p.gd),
         h("button",{className:"icbtn",onClick:function(){startEdit(p);}},"✎"),
         h("button",{className:"icbtn",style:{color:"var(--r)"},onClick:function(){removePlayer(p.id);}},"×")
       );
@@ -884,6 +1024,17 @@ function App(){
         return h("div",{key:ci,style:{fontSize:10,padding:"3px 8px",borderRadius:4,background:bg,color:fc}},
           "C"+(ci+1)+": "+teamStr(c.t1,useScores).toFixed(1)+"–"+teamStr(c.t2,useScores).toFixed(1)+" Δ"+d.toFixed(1)+(d<=1?" ✓":" ⚠"));
       });
+      var repN=0,rotN=0;
+      cur.courts.forEach(function(c,ci){
+        [c.t1,c.t2].forEach(function(t){
+          if(t.length===2&&pairCount(t[0],t[1])>0)repN++;
+          t.forEach(function(p){if((lcMap[p.id]||0)>ci+1)rotN++;});
+        });
+      });
+      balanceChips.push(repN>0
+        ?h("div",{key:"rep",style:{fontSize:10,padding:"3px 8px",borderRadius:4,background:"var(--rl)",color:"var(--r)"}},"↺ "+repN+" pasangan berulang")
+        :h("div",{key:"rep",style:{fontSize:10,padding:"3px 8px",borderRadius:4,background:"var(--gl)",color:"var(--g)"}},"✓ Semua pasangan baru"));
+      if(rotN>0)balanceChips.push(h("div",{key:"rot",style:{fontSize:10,padding:"3px 8px",borderRadius:4,background:"var(--al)",color:"var(--a)"}},"⏱ "+rotN+" bentrok court"));
       matchChildren.push(h("div",{key:"balance",style:{display:"flex",gap:5,marginBottom:9,flexWrap:"wrap"}},balanceChips));
       var maxGP=0;for(var mgi=0;mgi<players.length;mgi++){if(players[mgi].gamesPlayed>maxGP)maxGP=players[mgi].gamesPlayed;}
       function gpBadge(p){
@@ -899,20 +1050,31 @@ function App(){
             var slot={type:"court",courtIdx:ci,team:tk,playerIdx:pi};
             var isSel=cpMode&&sel&&slotEq(sel,slot);
             var cls="pentry "+(cpMode?(isSel?"picked":sel?"target":"avail"):"");
+            var tags=[];
+            var gdNow=(team.length===2&&lvOf(p)!=="C"&&lvOf(team[1-pi])==="C");
+            var gdPast=(pmap[p.id]&&pmap[p.id].gd)||0;
+            if(gdNow&&gdPast>0)tags.push(h("span",{key:"gd",className:"gdg now"},"sudah gendongan"+(gdPast>1?" ×"+gdPast:"")));
+            var pv=lcMap[p.id]||0;
+            if(pv>ci+1)tags.push(h("span",{key:"rot",className:"gdg rot"},"⏱ dari C"+pv));
             return h("div",{key:p.id,className:cls,onClick:cpMode?function(){clickSlot(slot);}:undefined},
               h(Av,{name:p.name,level:p.level,sm:true}),
               h("span",{className:"enm"},p.name),
               gpBadge(p),
               h(Lv,{level:p.level}),
-              cpMode&&!isSel&&h("span",{style:{fontSize:8,color:"var(--a)",fontWeight:600}},"⇄")
+              cpMode&&!isSel&&h("span",{style:{fontSize:8,color:"var(--a)",fontWeight:600}},"⇄"),
+              tags.length>0&&h("div",{className:"ptags"},tags)
             );
           });
+          var pc=team.length===2?pairCount(team[0],team[1]):0;
+          var pairMark=team.length===2?h("div",{className:"mark "+(pc>0?"rep":"new")},
+            pc>0?"↺ Pernah berpasangan"+(pc>1?" ×"+pc:""):"✓ Pasangan baru"):null;
           return h("div",{className:"tblock "+tk},
             h("div",{className:"tmeta "+tk},
               h("span",null,tk==="t1"?"Team 1":"Team 2"),
               h("span",null,teamStr(team,useScores).toFixed(1))
             ),
-            entries
+            entries,
+            pairMark
           );
         }
         matchChildren.push(h("div",{key:ci,className:"card",style:{marginBottom:9}},
@@ -962,6 +1124,7 @@ function App(){
         benchContent
       ));
       matchChildren.push(h("div",{key:"bnote",className:"bnote"},"Scores optional · Confirm saves history and generates next round"));
+      matchChildren.push(h("div",{key:"bnote2",className:"bnote",style:{paddingTop:0}},"↺ pernah berpasangan · sudah gendongan = dipasangkan lagi dengan C · ⏱ = baru main di court lebih bawah"));
       matchChildren.push(h("div",{key:"actions",className:"arow"},
         h("button",{className:"pri",onClick:finish},"✓ Confirm & Next Round"),
         h("button",{className:"sec",onClick:doGen},"↻ Reshuffle")
@@ -1032,6 +1195,7 @@ function App(){
         h("td",null,(p.wins||0)+"–"+(p.losses||0)),
         h("td",null,wp!==null?h("span",{className:"wrate "+wrCls},wp+"%"):h("span",{style:{color:"var(--if)",fontSize:10}},"—")),
         h("td",null,p.benchCount),
+        h("td",null,p.gd||0),
         h("td",null,h("span",{className:"ppil "+(pv>4?"hi":pv>2?"mid":"lo")},pv)),
         h("td",null,h("div",{style:{display:"flex",alignItems:"center",gap:4}},
           h("div",{className:"btrk"},h("div",{className:"bfil",style:{width:barW}})),
@@ -1041,7 +1205,7 @@ function App(){
     });
     statsChildren.push(h("div",{key:"stbl",className:"card",style:{padding:0,overflow:"hidden"}},
       h("table",{className:"stbl"},
-        h("thead",null,h("tr",null,["Player","Lvl","G","W–L","Win%","Bench","Pri","Variety"].map(function(c){return h("th",{key:c},c);}))),
+        h("thead",null,h("tr",null,["Player","Lvl","G","W–L","Win%","Bench","Gdg","Pri","Variety"].map(function(c){return h("th",{key:c},c);}))),
         h("tbody",null,tableRows)
       )
     ));
